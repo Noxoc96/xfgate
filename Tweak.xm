@@ -126,15 +126,37 @@ static void CheckGate(void) {
     }
 }
 
-#pragma mark - Hook AppDelegate
+#pragma mark - 入口（+load + constructor 双保险，非越狱注入均会执行）
+
+@interface XFGateLoader : NSObject
++ (void)load;
+@end
+
+@implementation XFGateLoader
++ (void)load {
+    @autoreleasepool {
+        NSLog(@"[XFGate] +load triggered");
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                CheckGate();
+            });
+        });
+    }
+}
+@end
 
 __attribute__((constructor))
 static void xfgate_init(void) {
     @autoreleasepool {
-        // 延迟3秒执行，等 App 启动完成
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            CheckGate();
+        NSLog(@"[XFGate] constructor triggered");
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                CheckGate();
+            });
         });
     }
 }
