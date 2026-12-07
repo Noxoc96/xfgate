@@ -1,12 +1,7 @@
 //
-//  XFGate.m  v2
-//  消防融合通信 - 加密门禁 + 全量华为设备标识（+load 入口，非越狱注入有效）
-//
-//  1. 门禁：XOR 加密存储服务器/密钥，运行时解密，SHA256 签名
-//  2. 设备标识：hook SystemChannel getDeviceInfo:，改 HONOR BVL-AN16
-//              （移植自 FixDeviceInfo.dylib，改 +load 触发）
-//  3. App Group：hook NSUserDefaults initWithSuiteName: / NSFileManager containerURL
-//              （移植自 FixGroup.dylib，改 +load 触发）
+//  XFGate.m  v3 - 诊断版
+//  门禁：+load 第一件事执行，无论结果都弹窗显示状态，非授权一律拦截
+//  设备标识/AppGroup hook：用 @try 包裹，不影响门禁
 //
 
 #import <Foundation/Foundation.h>
@@ -15,7 +10,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
-#pragma mark - 加密门禁配置（XOR 0x5A，strings 搜不到）
+#pragma mark - 加密配置
 
 static const uint8_t enc_server[] = {
     0x6B, 0x6A, 0x6B, 0x74, 0x68, 0x6A, 0x6B, 0x74, 0x68, 0x6F, 0x68, 0x74, 0x6B, 0x62, 0x69
@@ -36,7 +31,30 @@ static NSString *XorDecode(const uint8_t *bytes, size_t len) {
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
 }
 
-#pragma mark - 门禁逻辑
+#pragma mark - 门禁（诊断版）
+
+static void BlockApp(void);  // 前置声明
+
+// 无条件弹窗显示诊断信息
+static void ShowNotice(NSString *title, NSString *msg) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+                                                                   message:msg
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
+        UIViewController *root = [UIApplication sharedApplication].keyWindow.rootViewController;
+        if (root) {
+            [root presentViewController:ac animated:YES completion:nil];
+        } else {
+            // root 还没就绪，延迟重试
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0*NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                UIViewController *r2 = [UIApplication sharedApplication].keyWindow.rootViewController;
+                if (r2) [r2 presentViewController:ac animated:YES completion:nil];
+            });
+        }
+    });
+}
 
 static NSString *GetDeviceFingerprint(void) {
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
@@ -73,23 +91,40 @@ static void CheckGate(void) {
     NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"com.jiami.xfrhtx";
     NSString *urlStr = [NSString stringWithFormat:@"http://%@%@?fp=%@&ts=%@&sig=%@&bid=%@&appver=1",
                         server, path, fp, ts, sig, bid];
+
+    // 诊断弹窗：显示 dylib 确实执行了
+    ShowNotice(@"XFGate 已加载", [NSString stringWithFormat:@"请求: %@", urlStr]);
+
     NSData *resp = [NSData dataWithContentsOfURL:[NSURL URLWithString:urlStr]];
-    if (!resp) { NSLog(@"[XFGate] network fail, allow"); return; }
+    if (!resp) {
+        ShowNotice(@"门禁-网络失败", @"请求无响应，拦截");
+        BlockApp();
+        return;
+    }
     NSDictionary *j = [NSJSONSerialization JSONObjectWithData:resp options:0 error:nil];
-    if ([j[@"st"] isEqualToString:@"blocked"]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            UIView *mask = [[UIView alloc] initWithFrame:[UIScreen mainScreen].bounds];
-            mask.backgroundColor = [UIColor whiteColor];
-            mask.tag = 999888;
-            [[UIApplication sharedApplication].keyWindow addSubview:mask];
-        });
-        NSLog(@"[XFGate] BLOCKED");
+    NSString *st = j[@"st"] ?: @"(无st)";
+    NSString *code = j[@"code"] ? [NSString stringWithFormat:@"%@", j[@"code"]] : @"(无code)";
+    NSString *msg = j[@"msg"] ?: @"(无msg)";
+    // 诊断弹窗：显示服务器返回
+    ShowNotice(@"门禁-服务器响应", [NSString stringWithFormat:@"st=%@ code=%@ msg=%@", st, code, msg]);
+
+    if ([st isEqualToString:@"active"]) {
+        NSLog(@"[XFGate] active - allow");
     } else {
-        NSLog(@"[XFGate] active");
+        BlockApp();
     }
 }
 
-#pragma mark - 设备标识伪装（hook SystemChannel getDeviceInfo:）
+static void BlockApp(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *mask = [[UIView alloc] initWithFrame:[UIScreen mainScreen].bounds];
+        mask.backgroundColor = [UIColor whiteColor];
+        mask.tag = 999888;
+        [[UIApplication sharedApplication].keyWindow addSubview:mask];
+    });
+}
+
+#pragma mark - 设备标识 hook（不影响门禁）
 
 static id (*orig_getDeviceInfo)(id, SEL, id);
 static id hook_getDeviceInfo(id self, SEL _cmd, id arg) {
@@ -107,37 +142,22 @@ static id hook_getDeviceInfo(id self, SEL _cmd, id arg) {
         }
         if (![inner isKindOfClass:[NSDictionary class]]) return result;
         NSMutableDictionary *m = [inner mutableCopy];
-        m[@"appVersion"]  = @"9.0.262";
-        m[@"systemName"]  = @"Android";
-        m[@"sys"]         = @"Android";
-        m[@"model"]       = @"HONOR BVL-AN16";
-        m[@"devModel"]    = @"HONOR BVL-AN16";
-        m[@"manufacturer"]= @"HONOR";
-        m[@"mfr"]         = @"HONOR";
-        m[@"brand"]       = @"HONOR";
-        m[@"machine"]     = @"arm64-v8a";
-        m[@"cpuArch"]     = @"arm64-v8a";
-        m[@"arch"]        = @"arm64-v8a";
+        m[@"appVersion"]=@"9.0.262"; m[@"systemName"]=@"Android"; m[@"sys"]=@"Android";
+        m[@"model"]=@"HONOR BVL-AN16"; m[@"devModel"]=@"HONOR BVL-AN16";
+        m[@"manufacturer"]=@"HONOR"; m[@"mfr"]=@"HONOR"; m[@"brand"]=@"HONOR";
+        m[@"machine"]=@"arm64-v8a"; m[@"cpuArch"]=@"arm64-v8a"; m[@"arch"]=@"arm64-v8a";
         if ([content isKindOfClass:[NSString class]]) {
             NSData *jd = [NSJSONSerialization dataWithJSONObject:m options:0 error:nil];
             outer[@"content"] = [[NSString alloc] initWithData:jd encoding:NSUTF8StringEncoding];
-        } else {
-            outer[@"content"] = m;
-        }
+        } else { outer[@"content"] = m; }
         return outer;
-    } @catch (NSException *e) {
-        return result;
-    }
+    } @catch (NSException *e) { return result; }
 }
 
-#pragma mark - App Group 伪装（hook NSUserDefaults/NSFileManager）
-
 static NSString *resolvedGroup(void) {
-    // 从 embedded.mobileprovision 解析真实 group
     NSString *prov = [[NSBundle mainBundle] pathForResource:@"embedded" ofType:@"mobileprovision"];
     if (!prov) return nil;
     NSString *s = [NSString stringWithContentsOfFile:prov encoding:NSASCIIStringEncoding error:nil];
-    if (!s) return nil;
     NSRange r = [s rangeOfString:@"group."];
     if (r.location == NSNotFound) return nil;
     NSRange end = [s rangeOfString:@"</string>" options:0 range:NSMakeRange(r.location, s.length-r.location)];
@@ -145,7 +165,6 @@ static NSString *resolvedGroup(void) {
     NSString *g = [s substringWithRange:NSMakeRange(r.location, end.location-r.location)];
     return (g.length > 6) ? g : nil;
 }
-
 static id (*orig_initWithSuiteName)(id, SEL, id);
 static id hook_initWithSuiteName(id self, SEL _cmd, id name) {
     if ([name isKindOfClass:[NSString class]] && [name hasPrefix:@"group."]) {
@@ -155,7 +174,7 @@ static id hook_initWithSuiteName(id self, SEL _cmd, id name) {
     return orig_initWithSuiteName(self, _cmd, name);
 }
 
-#pragma mark - 安装 hooks
+#pragma mark - 入口
 
 @interface XFGateLoader : NSObject
 + (void)load;
@@ -163,35 +182,34 @@ static id hook_initWithSuiteName(id self, SEL _cmd, id name) {
 @implementation XFGateLoader
 + (void)load {
     @autoreleasepool {
-        NSLog(@"[XFGate] +load installing hooks");
+        NSLog(@"[XFGate] +load");
         static dispatch_once_t once;
         dispatch_once(&once, ^{
-            // hook getDeviceInfo
-            Class sc = objc_getClass("SystemChannel");
-            if (sc) {
-                Method m = class_getInstanceMethod(sc, sel_registerName("getDeviceInfo:"));
-                if (m) {
-                    orig_getDeviceInfo = (id (*)(id, SEL, id))method_getImplementation(m);
-                    method_setImplementation(m, (IMP)hook_getDeviceInfo);
-                    NSLog(@"[XFGate] getDeviceInfo hooked");
-                }
-            }
-            // hook initWithSuiteName
-            Method m2 = class_getInstanceMethod([NSUserDefaults class], sel_registerName("initWithSuiteName:"));
-            if (m2) {
-                orig_initWithSuiteName = (id (*)(id, SEL, id))method_getImplementation(m2);
-                method_setImplementation(m2, (IMP)hook_initWithSuiteName);
-                NSLog(@"[XFGate] initWithSuiteName hooked");
-            }
-            // 门禁延迟3秒
+            // 门禁：第一件事，延迟3秒
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0*NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ CheckGate(); });
+            // hooks：@try 包裹，失败不影响门禁
+            @try {
+                Class sc = objc_getClass("SystemChannel");
+                if (sc) {
+                    Method m = class_getInstanceMethod(sc, sel_registerName("getDeviceInfo:"));
+                    if (m) {
+                        orig_getDeviceInfo = (id (*)(id, SEL, id))method_getImplementation(m);
+                        method_setImplementation(m, (IMP)hook_getDeviceInfo);
+                    }
+                }
+                Method m2 = class_getInstanceMethod([NSUserDefaults class], sel_registerName("initWithSuiteName:"));
+                if (m2) {
+                    orig_initWithSuiteName = (id (*)(id, SEL, id))method_getImplementation(m2);
+                    method_setImplementation(m2, (IMP)hook_initWithSuiteName);
+                }
+            } @catch (NSException *e) {
+                NSLog(@"[XFGate] hook fail: %@", e);
+            }
         });
     }
 }
 @end
 
 __attribute__((constructor))
-static void xfgate_init(void) {
-    // +load 已处理，这里留空做保险
-}
+static void xfgate_init(void) { }
