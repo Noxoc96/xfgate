@@ -25,6 +25,7 @@ jobs:
           cp Tweak.xm $GITHUB_WORKSPACE/project/Tweak.xm
           cp Makefile $GITHUB_WORKSPACE/project/Makefile
           cp control $GITHUB_WORKSPACE/project/control
+          cp XFGate.plist $GITHUB_WORKSPACE/project/XFGate.plist
 
       - name: Build deb
         run: |

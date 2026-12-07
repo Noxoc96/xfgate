@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Filter</key>
+	<dict>
+		<key>Bundles</key>
+		<array>
+			<string>com.jiami.xfrhtx</string>
+			<string>app.cauliflower5204.lake6974</string>
+			<string>app.currant2264.dusk3737</string>
+		</array>
+	</dict>
+</dict>
+</plist>
