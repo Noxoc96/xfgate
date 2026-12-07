@@ -1,0 +1,9 @@
+Package: com.xfgate.serverauth
+Name: XFGate
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: Server authorization gate with encrypted config
+Maintainer: Operator
+Author: Operator
+Section: Security
+Depends: mobilesubstrate
