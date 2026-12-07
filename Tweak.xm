@@ -33,19 +33,6 @@ static NSString *XorDecode(const uint8_t *bytes, size_t len) {
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
 }
 
-#pragma mark - UI
-
-static void GateShow(NSString *title, NSString *msg) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
-                                                                   message:msg
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-        [ac addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
-        UIViewController *root = [UIApplication sharedApplication].keyWindow.rootViewController;
-        if (root) [root presentViewController:ac animated:YES completion:nil];
-    });
-}
-
 #pragma mark - 设备指纹
 
 static NSString *GetFP(void) {
