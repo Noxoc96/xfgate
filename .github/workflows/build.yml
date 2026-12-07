@@ -12,14 +12,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install theos
+      - name: Install theos and ldid
         run: |
           git clone --recurse-submodules https://github.com/theos/theos.git $HOME/theos
+          # 安装 ldid（theos 签名需要）
+          brew install ldid
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
 
       - name: Prepare project
         run: |
-          # theos 自带 sdks 目录，无需重复克隆
           mkdir -p $GITHUB_WORKSPACE/project
           cp Tweak.xm $GITHUB_WORKSPACE/project/Tweak.xm
           cp Makefile $GITHUB_WORKSPACE/project/Makefile
