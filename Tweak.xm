@@ -35,40 +35,30 @@ static NSString *XorDecode(const uint8_t *b, size_t n) {
 #pragma mark - 设备指纹（32 位 hex，与服务端 dev_code 对齐）
 
 static NSString *GetFP(void) {
+    // 与服务端 build_fp 完全一致: sha256("<IDFV>|<bundleId>|<BID>") -> 64位大写hex
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *doc = paths.firstObject;
     NSString *cachePath = [doc stringByAppendingPathComponent:@".xgdevid"];
 
-    // 读缓存（校验必须是 32 位 hex）
     NSString *cached = [NSString stringWithContentsOfFile:cachePath
                                                  encoding:NSUTF8StringEncoding error:nil];
     cached = [cached stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (cached.length == 32) {
-        BOOL ok = YES;
-        NSCharacterSet *nonHex = [[NSCharacterSet characterSetWithCharactersInString:
-            @"0123456789abcdef"] invertedSet];
-        if ([cached rangeOfCharacterFromSet:nonHex].location != NSNotFound) ok = NO;
-        if (ok) return cached;
-    }
+    if (cached.length == 64) return cached;
 
-    // 生成：idfv 是 UUID(32 hex)，去横线正好 32 位
-    NSString *idfv = [[[UIDevice currentDevice] identifierForVendor] UUIDString];
-    NSString *fp = nil;
-    if (idfv.length > 0) {
-        fp = [[idfv stringByReplacingOccurrencesOfString:@"-" withString:@""] lowercaseString];
-    }
-    if (fp.length != 32) {
-        // 兜底：sha256(某个稳定串) 取前 16 字节 -> 32 hex
-        NSString *seed = [NSString stringWithFormat:@"%@-%@", idfv ?: @"",
-                          [[NSBundle mainBundle] bundleIdentifier] ?: @"com.jiami.xfrhtx"];
-        unsigned char dg[CC_SHA256_DIGEST_LENGTH];
-        NSData *sd = [seed dataUsingEncoding:NSUTF8StringEncoding];
-        CC_SHA256(sd.bytes, (CC_LONG)sd.length, dg);
-        NSMutableString *h = [NSMutableString stringWithCapacity:32];
-        for (int i = 0; i < 16; i++) [h appendFormat:@"%02x", dg[i]];
-        fp = h;
-    }
+    NSString *idfv = [[[UIDevice currentDevice] identifierForVendor] UUIDString] ?: @"noidfv";
+    NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"com.jiami.xfrhtx";
+    NSString *bid = @"XFMASTER2026";
+    NSString *seed = [NSString stringWithFormat:@"%@|%@|%@", idfv, bundleId, bid];
+
+    unsigned char dg[CC_SHA256_DIGEST_LENGTH];
+    NSData *sd = [seed dataUsingEncoding:NSUTF8StringEncoding];
+    CC_SHA256(sd.bytes, (CC_LONG)sd.length, dg);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:64];
+    for (int i = 0; i < 32; i++) [hex appendFormat:@"%02X", dg[i]];  // 大写!
+    NSString *fp = hex;
+
     [fp writeToFile:cachePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSLog(@"[XFGate] fp built: %@", fp);
     return fp;
 }
 
