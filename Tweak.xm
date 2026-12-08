@@ -95,7 +95,9 @@ static NSString *MakeSig(NSString *key, NSString *fp, NSString *ts) {
     return h;
 }
 
-#pragma mark - 拦截界面（白底黑字）static void ShowBlockUI(NSString *code, NSString *hint) {
+#pragma mark - 拦截界面（白底黑字）
+
+static void ShowBlockUI(NSString *code, NSString *hint) {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *win = [UIApplication sharedApplication].keyWindow;
         if (!win) {
