@@ -108,6 +108,9 @@ static NSString *MakeSig(NSString *key, NSString *fp, NSString *ts) {
 
 #pragma mark - 拦截界面（白底黑字）
 
+static NSString *gDiagFp = @"";
+static NSString *gDiagResp = @"";
+
 static void ShowBlockUI(NSString *code, NSString *hint) {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *win = [UIApplication sharedApplication].keyWindow;
@@ -134,8 +137,15 @@ static void ShowBlockUI(NSString *code, NSString *hint) {
         if (code.length > 0) {
             [txt appendFormat:@"激活码 %@\n", code];
         }
+        // 诊断信息（定位激活码不一致）
+        [txt appendFormat:@"FP:%@\n", gDiagFp];
+        if (gDiagResp.length > 0) {
+            NSString *r = gDiagResp.length > 120 ? [gDiagResp substringToIndex:120] : gDiagResp;
+            [txt appendFormat:@"SVR:%@\n", r];
+        }
         [txt appendString:hint.length > 0 ? hint : @"发送给管理员审核通过后自动进入"];
         lbl.text = txt;
+        lbl.font = [UIFont systemFontOfSize:13];
         [lbl sizeToFit];
         CGRect r = lbl.frame;
         r.size.width = win.bounds.size.width - 40;
@@ -161,6 +171,7 @@ static void CheckGateWithRetry(int attempt) {
     NSString *sig  = MakeSig(key, fp, ts);
     NSString *bid  = [[NSBundle mainBundle] bundleIdentifier] ?: @"com.jiami.xfrhtx";
     NSString *code = DevCode(fp);
+    gDiagFp = fp;
 
     NSLog(@"[XFGate] fp=%@ code=%@ attempt=%d", fp, code, attempt);
 
@@ -178,6 +189,7 @@ static void CheckGateWithRetry(int attempt) {
     [[[NSURLSession sharedSession] dataTaskWithRequest:req
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
             NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+            gDiagResp = text ?: @"(nil)";
             NSLog(@"[XFGate] resp: %@ err=%@", text, err);
             if (!data || text.length == 0) {
                 // 网络失败：自动重试最多 4 次，每次延迟 3 秒（等网络栈就绪）
