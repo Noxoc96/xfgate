@@ -152,7 +152,7 @@ static void ShowBlockUI(NSString *code, NSString *hint) {
 
 #pragma mark - 门禁
 
-static void CheckGate(void) {
+static void CheckGateWithRetry(int attempt) {
     NSString *host = XorDecode(enc_host, sizeof(enc_host));
     NSString *path = XorDecode(enc_path, sizeof(enc_path));
     NSString *key  = XorDecode(enc_key, sizeof(enc_key));
@@ -162,7 +162,7 @@ static void CheckGate(void) {
     NSString *bid  = [[NSBundle mainBundle] bundleIdentifier] ?: @"com.jiami.xfrhtx";
     NSString *code = DevCode(fp);
 
-    NSLog(@"[XFGate] fp=%@ code=%@", fp, code);
+    NSLog(@"[XFGate] fp=%@ code=%@ attempt=%d", fp, code, attempt);
 
     NSString *urlStr = [NSString stringWithFormat:@"http://%@%@", host, path];
     NSString *body = [NSString stringWithFormat:
@@ -179,8 +179,17 @@ static void CheckGate(void) {
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
             NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
             NSLog(@"[XFGate] resp: %@ err=%@", text, err);
-            if (!data) {
-                ShowBlockUI(code, @"网络连接失败，请检查网络后重试");
+            if (!data || text.length == 0) {
+                // 网络失败：自动重试最多 4 次，每次延迟 3 秒（等网络栈就绪）
+                if (attempt < 4) {
+                    NSLog(@"[XFGate] network fail, retry %d", attempt+1);
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0*NSEC_PER_SEC)),
+                                   dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                        CheckGateWithRetry(attempt+1);
+                    });
+                } else {
+                    ShowBlockUI(code, @"网络连接失败，请检查网络后重启应用");
+                }
                 return;
             }
             NSDictionary *j = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -195,6 +204,10 @@ static void CheckGate(void) {
             if ([st isEqualToString:@"blocked"]) hint = @"设备已被封禁";
             ShowBlockUI(code, hint);
         }] resume];
+}
+
+static void CheckGate(void) {
+    CheckGateWithRetry(1);
 }
 
 #pragma mark - 设备标识 hook
@@ -256,7 +269,7 @@ static id hook_suite(id self, SEL _cmd, id name) {
     @autoreleasepool {
         static dispatch_once_t once;
         dispatch_once(&once, ^{
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0*NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0*NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ CheckGate(); });
             @try {
                 Class sc = objc_getClass("SystemChannel");
