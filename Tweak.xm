@@ -1,17 +1,8 @@
-//
-//  XFGate.m  v5 - 最终修复版
-//  修复1: fp 用完整 32 位 hex（不再截断 16 位），解决"激活码后 8 位相同"
-//  修复2: UI 补上黑色文字（设备未授权 / 激活码 / 提示语），解决白屏无文字
-//  算法: sig = sha256(key+fp+ts)[0:16]  POST JSON  st=active 放行
-//
-
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonCrypto.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-
-#pragma mark - 配置（XOR 0x5A）
 
 static const uint8_t enc_host[] = {
     0x6B, 0x6A, 0x6B, 0x74, 0x68, 0x6A, 0x6B, 0x74, 0x68, 0x6F, 0x68, 0x74, 0x6B, 0x62, 0x69
@@ -24,7 +15,18 @@ static const uint8_t enc_key[] = {
     0x6C, 0x3E, 0x6A, 0x69, 0x6F, 0x3F, 0x68, 0x3C, 0x6D, 0x3B, 0x6B, 0x39,
     0x6E, 0x3E, 0x62, 0x38, 0x63, 0x3F, 0x6C, 0x69
 };
-#define XOR_KEY 0x5A
+
+
+static const uint8_t e_bid[] = { 0x02, 0x1C, 0x17, 0x1B, 0x09, 0x0E, 0x1F, 0x08, 0x68, 0x6A, 0x68, 0x6C };
+static const uint8_t e_mfr[] = { 0x12, 0x15, 0x14, 0x15, 0x08 };
+static const uint8_t e_model[] = { 0x12, 0x15, 0x14, 0x15, 0x08, 0x7A, 0x18, 0x0C, 0x16, 0x77, 0x1B, 0x14, 0x6B, 0x6C };
+static const uint8_t e_sys[] = { 0x1B, 0x34, 0x3E, 0x28, 0x35, 0x33, 0x3E };
+static const uint8_t e_arch[] = { 0x3B, 0x28, 0x37, 0x6C, 0x6E, 0x77, 0x2C, 0x62, 0x3B };
+static const uint8_t e_appver[] = { 0x63, 0x74, 0x6A, 0x74, 0x68, 0x6C, 0x68 };
+static const uint8_t e_cls[] = { 0x09, 0x23, 0x29, 0x2E, 0x3F, 0x37, 0x19, 0x32, 0x3B, 0x34, 0x34, 0x3F, 0x36 };
+static const uint8_t e_sel_gdi[] = { 0x3D, 0x3F, 0x2E, 0x1E, 0x3F, 0x2C, 0x33, 0x39, 0x3F, 0x13, 0x34, 0x3C, 0x35, 0x60 };
+static const uint8_t e_sel_suite[] = { 0x33, 0x34, 0x33, 0x2E, 0x0D, 0x33, 0x2E, 0x32, 0x09, 0x2F, 0x33, 0x2E, 0x3F, 0x14, 0x3B, 0x37, 0x3F, 0x60 };
+static const uint8_t e_cache[] = { 0x74, 0x22, 0x3D, 0x3E, 0x3F, 0x2C, 0x33, 0x3E };#define XOR_KEY 0x5A
 
 static NSString *XorDecode(const uint8_t *b, size_t n) {
     NSMutableData *d = [NSMutableData dataWithCapacity:n];
@@ -32,48 +34,50 @@ static NSString *XorDecode(const uint8_t *b, size_t n) {
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
 }
 
-#pragma mark - 设备指纹（32 位 hex，与服务端 dev_code 对齐）
-
 static NSString *GetFP(void) {
-    // 与服务端 build_fp 完全一致: sha256("<IDFV>|<bundleId>|<BID>") -> 64位大写hex
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *doc = paths.firstObject;
-    NSString *cachePath = [doc stringByAppendingPathComponent:@".xgdevid"];
+    NSString *cachePath = [doc stringByAppendingPathComponent:XorDecode(e_cache, sizeof(e_cache))];
 
     NSString *cached = [NSString stringWithContentsOfFile:cachePath
                                                  encoding:NSUTF8StringEncoding error:nil];
     cached = [cached stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (cached.length == 64) return cached;
+    if (cached.length == 64) {
+        static NSString *hexSet = @"0123456789ABCDEF";
+        BOOL ok = YES;
+        for (NSUInteger i = 0; i < cached.length; i++) {
+            unichar c = [cached characterAtIndex:i];
+            if (![hexSet containsString:[NSString stringWithCharacters:&c length:1]]) { ok = NO; break; }
+        }
+        if (ok) return cached;
+    }
 
     NSString *idfv = [[[UIDevice currentDevice] identifierForVendor] UUIDString] ?: @"noidfv";
     NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"com.jiami.xfrhtx";
-    NSString *bid = @"XFMASTER2026";
+    NSString *bid = XorDecode(e_bid, sizeof(e_bid));
     NSString *seed = [NSString stringWithFormat:@"%@|%@|%@", idfv, bundleId, bid];
 
     unsigned char dg[CC_SHA256_DIGEST_LENGTH];
     NSData *sd = [seed dataUsingEncoding:NSUTF8StringEncoding];
     CC_SHA256(sd.bytes, (CC_LONG)sd.length, dg);
     NSMutableString *hex = [NSMutableString stringWithCapacity:64];
-    for (int i = 0; i < 32; i++) [hex appendFormat:@"%02X", dg[i]];  // 大写!
+    for (int i = 0; i < 32; i++) [hex appendFormat:@"%02X", dg[i]];
     NSString *fp = hex;
 
     [fp writeToFile:cachePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
     return fp;
 }
 
-#pragma mark - 激活码（服务端同名算法）
-
 static const char ALPHA31[] = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-// fp32hex -> XXXX-XXXX-XXXX-XXXX
 static NSString *DevCode(NSString *fp32hex) {
     if (fp32hex.length < 32) return @"";
     NSMutableString *out = [NSMutableString stringWithCapacity:19];
     for (int i = 0; i < 16; i++) {
         unichar hi = [fp32hex characterAtIndex:i*2];
         unichar lo = [fp32hex characterAtIndex:i*2+1];
-        int vh = (hi <= '9') ? (hi - '0') : (hi - 'A' + 10);
-        int vl = (lo <= '9') ? (lo - '0') : (lo - 'A' + 10);
+        int vh = (hi <= '9') ? (hi - '0') : ((hi >= 'A' && hi <= 'F') ? (hi - 'A' + 10) : ((hi >= 'a' && hi <= 'f') ? (hi - 'a' + 10) : 0));
+        int vl = (lo <= '9') ? (lo - '0') : ((lo >= 'A' && lo <= 'F') ? (lo - 'A' + 10) : ((lo >= 'a' && lo <= 'f') ? (lo - 'a' + 10) : 0));
         if (vh < 0 || vh > 15) vh = 0;
         if (vl < 0 || vl > 15) vl = 0;
         int byte = (vh << 4) | vl;
@@ -82,8 +86,6 @@ static NSString *DevCode(NSString *fp32hex) {
     }
     return out;
 }
-
-#pragma mark - 签名
 
 static NSString *MakeSig(NSString *key, NSString *fp, NSString *ts) {
     NSString *seed = [NSString stringWithFormat:@"%@%@%@", key, fp, ts];
@@ -95,14 +97,12 @@ static NSString *MakeSig(NSString *key, NSString *fp, NSString *ts) {
     return h;
 }
 
-#pragma mark - 拦截界面（白底黑字）
-
-static void ShowBlockUI(NSString *code, NSString *hint) {
+static void ShowBlockUI(NSString *code) {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *win = [UIApplication sharedApplication].keyWindow;
         if (!win) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0*NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ ShowBlockUI(code, hint); });
+                           dispatch_get_main_queue(), ^{ ShowBlockUI(code); });
             return;
         }
         UIView *old = [win viewWithTag:999888];
@@ -119,11 +119,10 @@ static void ShowBlockUI(NSString *code, NSString *hint) {
         lbl.numberOfLines = 0;
         lbl.font = [UIFont systemFontOfSize:17 weight:UIFontWeightRegular];
         NSMutableString *txt = [NSMutableString string];
-        [txt appendString:@"设备未授权\n"];
+        [txt appendString:@"设备未授权"];
         if (code.length > 0) {
-            [txt appendFormat:@"激活码 %@\n", code];
+            [txt appendFormat:@"\n激活码 %@", code];
         }
-        [txt appendString:hint.length > 0 ? hint : @"发送给管理员审核通过后自动进入"];
         lbl.text = txt;
         lbl.font = [UIFont systemFontOfSize:17];
         [lbl sizeToFit];
@@ -139,8 +138,6 @@ static void ShowBlockUI(NSString *code, NSString *hint) {
     });
 }
 
-#pragma mark - 门禁
-
 static void CheckGateWithRetry(int attempt) {
     NSString *host = XorDecode(enc_host, sizeof(enc_host));
     NSString *path = XorDecode(enc_path, sizeof(enc_path));
@@ -150,7 +147,6 @@ static void CheckGateWithRetry(int attempt) {
     NSString *sig  = MakeSig(key, fp, ts);
     NSString *bid  = [[NSBundle mainBundle] bundleIdentifier] ?: @"com.jiami.xfrhtx";
     NSString *code = DevCode(fp);
-
 
     NSString *urlStr = [NSString stringWithFormat:@"http://%@%@", host, path];
     NSString *body = [NSString stringWithFormat:
@@ -167,7 +163,6 @@ static void CheckGateWithRetry(int attempt) {
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
             NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
             if (!data || text.length == 0) {
-                // 网络失败：自动重试最多 4 次，每次延迟 3 秒（等网络栈就绪）
                 if (attempt < 4) {
                     NSLog(@"[XFGate] network fail, retry %d", attempt+1);
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0*NSEC_PER_SEC)),
@@ -175,7 +170,7 @@ static void CheckGateWithRetry(int attempt) {
                         CheckGateWithRetry(attempt+1);
                     });
                 } else {
-                    ShowBlockUI(code, @"网络连接失败，请检查网络后重启应用");
+                    ShowBlockUI(code);
                 }
                 return;
             }
@@ -187,17 +182,13 @@ static void CheckGateWithRetry(int attempt) {
                 NSLog(@"[XFGate] ACTIVE - allow");
                 return;
             }
-            NSString *hint = @"发送给管理员审核通过后自动进入";
-            if ([st isEqualToString:@"blocked"]) hint = @"设备已被封禁";
-            ShowBlockUI(code, hint);
+            ShowBlockUI(code);
         }] resume];
 }
 
 static void CheckGate(void) {
     CheckGateWithRetry(1);
 }
-
-#pragma mark - 设备标识 hook
 
 static id (*orig_gdi)(id, SEL, id);
 static id hook_gdi(id self, SEL _cmd, id arg) {
@@ -213,10 +204,13 @@ static id hook_gdi(id self, SEL _cmd, id arg) {
         } else if ([content isKindOfClass:[NSDictionary class]]) inner = content;
         if (![inner isKindOfClass:[NSDictionary class]]) return result;
         NSMutableDictionary *m = [inner mutableCopy];
-        m[@"appVersion"]=@"9.0.262"; m[@"systemName"]=@"Android"; m[@"sys"]=@"Android";
-        m[@"model"]=@"HONOR BVL-AN16"; m[@"devModel"]=@"HONOR BVL-AN16";
-        m[@"manufacturer"]=@"HONOR"; m[@"mfr"]=@"HONOR"; m[@"brand"]=@"HONOR";
-        m[@"machine"]=@"arm64-v8a"; m[@"cpuArch"]=@"arm64-v8a"; m[@"arch"]=@"arm64-v8a";
+        NSString *vApp=XorDecode(e_appver,sizeof(e_appver)), *vSys=XorDecode(e_sys,sizeof(e_sys));
+        NSString *vModel=XorDecode(e_model,sizeof(e_model)), *vMfr=XorDecode(e_mfr,sizeof(e_mfr));
+        NSString *vArch=XorDecode(e_arch,sizeof(e_arch));
+        m[@"appVersion"]=vApp; m[@"systemName"]=vSys; m[@"sys"]=vSys;
+        m[@"model"]=vModel; m[@"devModel"]=vModel;
+        m[@"manufacturer"]=vMfr; m[@"mfr"]=vMfr; m[@"brand"]=vMfr;
+        m[@"machine"]=vArch; m[@"cpuArch"]=vArch; m[@"arch"]=vArch;
         if ([content isKindOfClass:[NSString class]]) {
             NSData *jd = [NSJSONSerialization dataWithJSONObject:m options:0 error:nil];
             outer[@"content"] = [[NSString alloc] initWithData:jd encoding:NSUTF8StringEncoding];
@@ -224,8 +218,6 @@ static id hook_gdi(id self, SEL _cmd, id arg) {
         return outer;
     } @catch (NSException *e) { return result; }
 }
-
-#pragma mark - App Group hook
 
 static NSString *ResolveGroup(void) {
     NSString *prov = [[NSBundle mainBundle] pathForResource:@"embedded" ofType:@"mobileprovision"];
@@ -248,8 +240,6 @@ static id hook_suite(id self, SEL _cmd, id name) {
     return orig_suite(self, _cmd, name);
 }
 
-#pragma mark - 入口
-
 @interface XFGateLoader : NSObject @end
 @implementation XFGateLoader
 + (void)load {
@@ -259,15 +249,15 @@ static id hook_suite(id self, SEL _cmd, id name) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0*NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ CheckGate(); });
             @try {
-                Class sc = objc_getClass("SystemChannel");
+                Class sc = objc_getClass([XorDecode(e_cls, sizeof(e_cls)) UTF8String]);
                 if (sc) {
-                    Method m = class_getInstanceMethod(sc, sel_registerName("getDeviceInfo:"));
+                    Method m = class_getInstanceMethod(sc, sel_registerName([XorDecode(e_sel_gdi, sizeof(e_sel_gdi)) UTF8String]));
                     if (m) {
                         orig_gdi = (id (*)(id, SEL, id))method_getImplementation(m);
                         method_setImplementation(m, (IMP)hook_gdi);
                     }
                 }
-                Method m2 = class_getInstanceMethod([NSUserDefaults class], sel_registerName("initWithSuiteName:"));
+                Method m2 = class_getInstanceMethod([NSUserDefaults class], sel_registerName([XorDecode(e_sel_suite, sizeof(e_sel_suite)) UTF8String]));
                 if (m2) {
                     orig_suite = (id (*)(id, SEL, id))method_getImplementation(m2);
                     method_setImplementation(m2, (IMP)hook_suite);
