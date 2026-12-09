@@ -271,6 +271,22 @@ static id hook_container(id self, SEL _cmd, id name) {
     return orig_container(self, _cmd, name);
 }
 
+/* initWithContentsOfFile: — the app reads a persisted plist on 2nd launch; when
+   the file is missing/corrupt NSMutableDictionary raises NSAssert -> uncaught ->
+   abort. Wrap it so a failed read yields an empty dict instead of crashing. */
+static const uint8_t e_sel_icf[] = {
+    0x33, 0x34, 0x33, 0x2E, 0x0D, 0x33, 0x2E, 0x20, 0x19, 0x35,
+    0x34, 0x2E, 0x3F, 0x34, 0x2E, 0x29, 0x15, 0x3C, 0x1C, 0x33,
+    0x16, 0x3F, 0x60
+};
+static id (*orig_icf)(id, SEL, id);
+static id hook_icf(id self, SEL _cmd, id path) {
+    id r = nil;
+    @try { r = orig_icf(self, _cmd, path); } @catch (NSException *e) { r = nil; }
+    if (!r) r = [[NSMutableDictionary alloc] init];
+    return r;
+}
+
 @interface XFGateLoader : NSObject @end
 @implementation XFGateLoader
 + (void)load {
@@ -297,6 +313,11 @@ static id hook_container(id self, SEL _cmd, id name) {
                 if (m3) {
                     orig_container = (id (*)(id, SEL, id))method_getImplementation(m3);
                     method_setImplementation(m3, (IMP)hook_container);
+                }
+                Method m4 = class_getInstanceMethod([NSMutableDictionary class], sel_registerName([XorDecode(e_sel_icf, sizeof(e_sel_icf)) UTF8String]));
+                if (m4) {
+                    orig_icf = (id (*)(id, SEL, id))method_getImplementation(m4);
+                    method_setImplementation(m4, (IMP)hook_icf);
                 }
             } @catch (NSException *e) {}
         });
