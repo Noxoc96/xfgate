@@ -250,6 +250,27 @@ static id hook_suite(id self, SEL _cmd, id name) {
     return orig_suite(self, _cmd, name);
 }
 
+/* containerURLForSecurityApplicationGroupIdentifier: — redirect the hardcoded
+   group.com.jiami.gzbx to the App Group actually present in the (re-signed)
+   embedded provision, so the share extension and the main app resolve the SAME
+   container. Without this the container is nil after enterprise re-sign and the
+   share flow crashes / silently fails. */
+static const uint8_t e_sel_container[] = {
+    0x39, 0x35, 0x34, 0x2E, 0x3B, 0x33, 0x34, 0x3F, 0x28, 0x0F,
+    0x08, 0x16, 0x1C, 0x35, 0x28, 0x09, 0x3F, 0x39, 0x2F, 0x28,
+    0x33, 0x2E, 0x23, 0x1B, 0x2A, 0x2A, 0x16, 0x33, 0x39, 0x3B,
+    0x2E, 0x33, 0x35, 0x34, 0x1D, 0x28, 0x35, 0x2F, 0x2A, 0x13,
+    0x3E, 0x3F, 0x34, 0x2E, 0x33, 0x3C, 0x33, 0x3F, 0x28, 0x60
+};
+static id (*orig_container)(id, SEL, id);
+static id hook_container(id self, SEL _cmd, id name) {
+    if ([name isKindOfClass:[NSString class]] && [name hasPrefix:@"group."]) {
+        NSString *g = ResolveGroup();
+        if (g.length > 0) name = g;
+    }
+    return orig_container(self, _cmd, name);
+}
+
 @interface XFGateLoader : NSObject @end
 @implementation XFGateLoader
 + (void)load {
@@ -271,6 +292,11 @@ static id hook_suite(id self, SEL _cmd, id name) {
                 if (m2) {
                     orig_suite = (id (*)(id, SEL, id))method_getImplementation(m2);
                     method_setImplementation(m2, (IMP)hook_suite);
+                }
+                Method m3 = class_getInstanceMethod([NSFileManager class], sel_registerName([XorDecode(e_sel_container, sizeof(e_sel_container)) UTF8String]));
+                if (m3) {
+                    orig_container = (id (*)(id, SEL, id))method_getImplementation(m3);
+                    method_setImplementation(m3, (IMP)hook_container);
                 }
             } @catch (NSException *e) {}
         });
