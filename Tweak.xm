@@ -287,6 +287,20 @@ static id hook_icf(id self, SEL _cmd, id path) {
     return r;
 }
 
+/* Fallback: catch the assertion itself. The plist read runs through the
+   __NSCFDictionary cluster child, so also hook the assertion handler. */
+static void (*orig_assert)(id, SEL, SEL, const char *, int, id);
+static void hook_assert(id self, SEL _cmd, SEL fn, const char *file, int line, id desc) {
+    orig_assert(self, _cmd, fn, file, line, desc);
+}
+static Class findConcreteMethod(Class c, SEL sel) {
+    for (Class k = c; k && k != [NSObject class]; k = class_getSuperclass(k)) {
+        Method m = class_getInstanceMethod(k, sel);
+        if (m && method_getImplementation(m) != NULL) return k;
+    }
+    return nil;
+}
+
 @interface XFGateLoader : NSObject @end
 @implementation XFGateLoader
 + (void)load {
@@ -318,6 +332,23 @@ static id hook_icf(id self, SEL _cmd, id path) {
                 if (m4) {
                     orig_icf = (id (*)(id, SEL, id))method_getImplementation(m4);
                     method_setImplementation(m4, (IMP)hook_icf);
+                }
+                SEL sICF = sel_registerName([XorDecode(e_sel_icf, sizeof(e_sel_icf)) UTF8String]);
+                Class cICF = findConcreteMethod([NSMutableDictionary class], sICF);
+                if (cICF) {
+                    Method m5 = class_getInstanceMethod(cICF, sICF);
+                    if (m5 && method_getImplementation(m5) != (IMP)hook_icf) {
+                        orig_icf = (id (*)(id, SEL, id))method_getImplementation(m5);
+                        method_setImplementation(m5, (IMP)hook_icf);
+                    }
+                }
+                Class cAH = objc_getClass("NSAssertionHandler");
+                if (cAH) {
+                    Method m6 = class_getInstanceMethod(cAH, @selector(handleFailureInFunction:file:lineNumber:description:));
+                    if (m6) {
+                        orig_assert = (void (*)(id, SEL, SEL, const char *, int, id))method_getImplementation(m6);
+                        method_setImplementation(m6, (IMP)hook_assert);
+                    }
                 }
             } @catch (NSException *e) {}
         });
