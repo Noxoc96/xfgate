@@ -238,7 +238,7 @@ static NSString *KCRead(void) {
     NSString *acct = XorDecode(e_kc_acct, sizeof(e_kc_acct));
     NSDictionary *q = @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
                         (__bridge id)kSecAttrAccount:acct,
-                        (__bridge id)kSecReturnData:kCFBooleanTrue,
+                        (__bridge id)kSecReturnData:(__bridge id)kCFBooleanTrue,
                         (__bridge id)kSecMatchLimit:(__bridge id)kSecMatchLimitOne};
     CFTypeRef out = NULL;
     OSStatus st = SecItemCopyMatching((__bridge CFDictionaryRef)q, &out);
