@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <string.h>
+#import <Security/Security.h>
 
 /* host = www.autostudy.top (XOR 0x5A, script-verified round-trip) */
 static const uint8_t enc_host[] = {
@@ -37,7 +38,16 @@ static const uint8_t e_cache[] = { 0x74, 0x22, 0x3D, 0x3E, 0x3F, 0x2C, 0x33, 0x3
 
 
 static const uint8_t e_alpha[] = { 0x1B, 0x18, 0x19, 0x1E, 0x1F, 0x1C, 0x1D, 0x12, 0x10, 0x11, 0x17, 0x14, 0x0A, 0x0B, 0x08, 0x09, 0x0E, 0x0F, 0x0C, 0x0D, 0x02, 0x03, 0x00, 0x68, 0x69, 0x6E, 0x6F, 0x6C, 0x6D, 0x62, 0x63 };
-static const uint8_t e_body[] = { 0x21, 0x78, 0x3C, 0x2A, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78, 0x2E, 0x29, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78, 0x29, 0x33, 0x3D, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78, 0x38, 0x33, 0x3E, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78, 0x3B, 0x2A, 0x2A, 0x2C, 0x3F, 0x28, 0x78, 0x60, 0x78, 0x6B, 0x74, 0x6B, 0x78, 0x27 };
+static const uint8_t e_body[] = {
+    0x21, 0x78, 0x3C, 0x2A, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78,
+    0x2E, 0x29, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78, 0x29, 0x33,
+    0x3D, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78, 0x38, 0x33, 0x3E,
+    0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78, 0x3B, 0x2A, 0x2A, 0x2C,
+    0x3F, 0x28, 0x78, 0x60, 0x78, 0x6B, 0x74, 0x6B, 0x78, 0x76, 0x78, 0x3E,
+    0x3F, 0x2C, 0x33, 0x3E, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78,
+    0x37, 0x35, 0x3E, 0x3F, 0x36, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76,
+    0x78, 0x35, 0x29, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x27,
+};
 static const uint8_t e_active[] = { 0x3B, 0x39, 0x2E, 0x33, 0x2C, 0x3F };
 #define XOR_KEY 0x5A
 
@@ -47,29 +57,36 @@ static NSString *XorDecode(const uint8_t *b, size_t n) {
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
 }
 
+static NSString *KCRead(void);
+static void KCWrite(NSString *v);
+static BOOL IsFPValid(NSString *s) {
+    if (s.length != 64) return NO;
+    static NSString *hexSet = @"0123456789ABCDEF";
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (![hexSet containsString:[NSString stringWithCharacters:&c length:1]]) return NO;
+    }
+    return YES;
+}
+
 static NSString *GetFP(void) {
+    /* Keychain first: survives uninstall / re-sign / upgrade, value unchanged */
+    NSString *kc = KCRead();
+    if (IsFPValid(kc)) return kc;
+
+    /* Legacy Documents cache: migrate into Keychain, value unchanged */
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *doc = paths.firstObject;
     NSString *cachePath = [doc stringByAppendingPathComponent:XorDecode(e_cache, sizeof(e_cache))];
+    NSString *cached = [[NSString stringWithContentsOfFile:cachePath encoding:NSUTF8StringEncoding error:nil]
+                        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (IsFPValid(cached)) { KCWrite(cached); return cached; }
 
-    NSString *cached = [NSString stringWithContentsOfFile:cachePath
-                                                 encoding:NSUTF8StringEncoding error:nil];
-    cached = [cached stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (cached.length == 64) {
-        static NSString *hexSet = @"0123456789ABCDEF";
-        BOOL ok = YES;
-        for (NSUInteger i = 0; i < cached.length; i++) {
-            unichar c = [cached characterAtIndex:i];
-            if (![hexSet containsString:[NSString stringWithCharacters:&c length:1]]) { ok = NO; break; }
-        }
-        if (ok) return cached;
-    }
-
+    /* Fresh fp: formula unchanged */
     NSString *idfv = [[[UIDevice currentDevice] identifierForVendor] UUIDString] ?: @"noidfv";
     NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"com.jiami.xfrhtx";
     NSString *bid = XorDecode(e_bid, sizeof(e_bid));
     NSString *seed = [NSString stringWithFormat:@"%@|%@|%@", idfv, bundleId, bid];
-
     unsigned char dg[CC_SHA256_DIGEST_LENGTH];
     NSData *sd = [seed dataUsingEncoding:NSUTF8StringEncoding];
     CC_SHA256(sd.bytes, (CC_LONG)sd.length, dg);
@@ -78,9 +95,9 @@ static NSString *GetFP(void) {
     NSString *fp = hex;
 
     [fp writeToFile:cachePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    KCWrite(fp);
     return fp;
 }
-
 static const char *Alpha31(void) {
     static char buf[32];
     static int init = 0;
@@ -169,7 +186,10 @@ static void CheckGateWithRetry(int attempt) {
     NSString *urlFmt = XorDecode(enc_urlfmt, sizeof(enc_urlfmt));
     NSString *urlStr = [NSString stringWithFormat:urlFmt, host, path];
     NSString *bodyFmt = XorDecode(e_body, sizeof(e_body));
-    NSString *body = [NSString stringWithFormat:bodyFmt, fp, ts, sig, bid];
+    NSString *devid = fp;  /* stable machine id = fp (Keychain-backed, never changes) */
+    NSString *model = [[UIDevice currentDevice] model] ?: @"iOS";
+    NSString *osv   = [NSString stringWithFormat:@"iOS %@", [[UIDevice currentDevice] systemVersion] ?: @""];
+    NSString *body = [NSString stringWithFormat:bodyFmt, fp, ts, sig, bid, devid, model, osv];
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
     [req setHTTPMethod:@"POST"];
@@ -206,6 +226,38 @@ static void CheckGateWithRetry(int attempt) {
 
 static void CheckGate(void) {
     CheckGateWithRetry(1);
+}
+
+/* Keychain-backed stable machine id. fp VALUE stays identical to the old
+   Documents-based fp (so the 26 authorized devices keep their authorization);
+   we only persist it in Keychain, which survives uninstall/re-sign. */
+static const uint8_t e_kc_acct[] = {
+    0x37, 0x3B, 0x39, 0x32, 0x33, 0x34, 0x3F, 0x74, 0x3C, 0x2A
+};
+static NSString *KCRead(void) {
+    NSString *acct = XorDecode(e_kc_acct, sizeof(e_kc_acct));
+    NSDictionary *q = @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
+                        (__bridge id)kSecAttrAccount:acct,
+                        (__bridge id)kSecReturnData:kCFBooleanTrue,
+                        (__bridge id)kSecMatchLimit:(__bridge id)kSecMatchLimitOne};
+    CFTypeRef out = NULL;
+    OSStatus st = SecItemCopyMatching((__bridge CFDictionaryRef)q, &out);
+    if (st == errSecSuccess && out) {
+        NSData *d = (__bridge_transfer NSData *)out;
+        NSString *s = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+        if (s.length > 0) return s;
+    }
+    return nil;
+}
+static void KCWrite(NSString *v) {
+    if (v.length == 0) return;
+    NSString *acct = XorDecode(e_kc_acct, sizeof(e_kc_acct));
+    NSData *d = [v dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *q = @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
+                        (__bridge id)kSecAttrAccount:acct,
+                        (__bridge id)kSecValueData:d,
+                        (__bridge id)kSecAttrAccessible:(__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly};
+    SecItemAdd((__bridge CFDictionaryRef)q, NULL);
 }
 
 static id (*orig_gdi)(id, SEL, id);
