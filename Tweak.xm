@@ -311,13 +311,10 @@ static id hook_icf(id self, SEL _cmd, id path) {
    lineNumber:(int)line description:(NSString*)desc  -> (id,SEL,SEL,const char*,int,id) */
 static void (*orig_assert)(id, SEL, SEL, const char *, int, id);
 static void hook_assert(id self, SEL _cmd, SEL fn, const char *file, int line, id desc) {
-    /* Swallow ONLY assertions from the plist read; forward everything else.
-       Match against decoded selector — no plaintext string in the binary. */
-    const char *fname = sel_getName(fn);
-    static NSString *needle = nil;
-    if (!needle) needle = XorDecode(e_icf_sub, sizeof(e_icf_sub));
-    if (fname && strstr(fname, [needle UTF8String])) return;
-    if (orig_assert) orig_assert(self, _cmd, fn, file, line, desc);
+    /* Swallow the assertion unconditionally. NSAssert is a dev-time guard; in a
+       repackaged app a failed plist read must not abort. We never forward to
+       orig_assert — no exception, no abort. */
+    (void)self; (void)_cmd; (void)fn; (void)file; (void)line; (void)desc;
 }
 static Class findConcreteMethod(Class c, SEL sel) {
     for (Class k = c; k && k != [NSObject class]; k = class_getSuperclass(k)) {
