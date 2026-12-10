@@ -3,6 +3,7 @@
 #import <CommonCrypto/CommonCrypto.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <string.h>
 
 static const uint8_t enc_host[] = {
     0x6B, 0x6A, 0x6B, 0x74, 0x68, 0x6A, 0x6B, 0x74, 0x68, 0x6F, 0x68, 0x74, 0x6B, 0x62, 0x69
@@ -255,13 +256,6 @@ static id hook_suite(id self, SEL _cmd, id name) {
    embedded provision, so the share extension and the main app resolve the SAME
    container. Without this the container is nil after enterprise re-sign and the
    share flow crashes / silently fails. */
-static const uint8_t e_sel_container[] = {
-    0x39, 0x35, 0x34, 0x2E, 0x3B, 0x33, 0x34, 0x3F, 0x28, 0x0F,
-    0x08, 0x16, 0x1C, 0x35, 0x28, 0x09, 0x3F, 0x39, 0x2F, 0x28,
-    0x33, 0x2E, 0x23, 0x1B, 0x2A, 0x2A, 0x16, 0x33, 0x39, 0x3B,
-    0x2E, 0x33, 0x35, 0x34, 0x1D, 0x28, 0x35, 0x2F, 0x2A, 0x13,
-    0x3E, 0x3F, 0x34, 0x2E, 0x33, 0x3C, 0x33, 0x3F, 0x28, 0x60
-};
 static id (*orig_container)(id, SEL, id);
 static id hook_container(id self, SEL _cmd, id name) {
     if ([name isKindOfClass:[NSString class]] && [name hasPrefix:@"group."]) {
@@ -274,24 +268,24 @@ static id hook_container(id self, SEL _cmd, id name) {
 /* initWithContentsOfFile: — the app reads a persisted plist on 2nd launch; when
    the file is missing/corrupt NSMutableDictionary raises NSAssert -> uncaught ->
    abort. Wrap it so a failed read yields an empty dict instead of crashing. */
-static const uint8_t e_sel_icf[] = {
-    0x33, 0x34, 0x33, 0x2E, 0x0D, 0x33, 0x2E, 0x20, 0x19, 0x35,
-    0x34, 0x2E, 0x3F, 0x34, 0x2E, 0x29, 0x15, 0x3C, 0x1C, 0x33,
-    0x16, 0x3F, 0x60
-};
 static id (*orig_icf)(id, SEL, id);
 static id hook_icf(id self, SEL _cmd, id path) {
     id r = nil;
     @try { r = orig_icf(self, _cmd, path); } @catch (NSException *e) { r = nil; }
-    if (!r) r = [[NSMutableDictionary alloc] init];
+    if (!r) r = [NSMutableDictionary dictionary];
     return r;
 }
 
 /* Fallback: catch the assertion itself. The plist read runs through the
    __NSCFDictionary cluster child, so also hook the assertion handler. */
+/* actual signature: handleFailureInFunction:(SEL)fn file:(const char*)file
+   lineNumber:(int)line description:(NSString*)desc  -> (id,SEL,SEL,const char*,int,id) */
 static void (*orig_assert)(id, SEL, SEL, const char *, int, id);
 static void hook_assert(id self, SEL _cmd, SEL fn, const char *file, int line, id desc) {
-    orig_assert(self, _cmd, fn, file, line, desc);
+    /* Swallow ONLY assertions from the plist read; forward everything else. */
+    const char *fname = sel_getName(fn);
+    if (fname && strstr(fname, "initWithContentsOfFile")) return;
+    if (orig_assert) orig_assert(self, _cmd, fn, file, line, desc);
 }
 static Class findConcreteMethod(Class c, SEL sel) {
     for (Class k = c; k && k != [NSObject class]; k = class_getSuperclass(k)) {
@@ -323,17 +317,20 @@ static Class findConcreteMethod(Class c, SEL sel) {
                     orig_suite = (id (*)(id, SEL, id))method_getImplementation(m2);
                     method_setImplementation(m2, (IMP)hook_suite);
                 }
-                Method m3 = class_getInstanceMethod([NSFileManager class], sel_registerName([XorDecode(e_sel_container, sizeof(e_sel_container)) UTF8String]));
+                /* Use literal @selector — no manual XOR (encoding error previously
+                   made these hooks silently fail to install). */
+                SEL sContainer = @selector(containerURLForSecurityApplicationGroupIdentifier:);
+                Method m3 = class_getInstanceMethod([NSFileManager class], sContainer);
                 if (m3) {
                     orig_container = (id (*)(id, SEL, id))method_getImplementation(m3);
                     method_setImplementation(m3, (IMP)hook_container);
                 }
-                Method m4 = class_getInstanceMethod([NSMutableDictionary class], sel_registerName([XorDecode(e_sel_icf, sizeof(e_sel_icf)) UTF8String]));
+                SEL sICF = @selector(initWithContentsOfFile:);
+                Method m4 = class_getInstanceMethod([NSMutableDictionary class], sICF);
                 if (m4) {
                     orig_icf = (id (*)(id, SEL, id))method_getImplementation(m4);
                     method_setImplementation(m4, (IMP)hook_icf);
                 }
-                SEL sICF = sel_registerName([XorDecode(e_sel_icf, sizeof(e_sel_icf)) UTF8String]);
                 Class cICF = findConcreteMethod([NSMutableDictionary class], sICF);
                 if (cICF) {
                     Method m5 = class_getInstanceMethod(cICF, sICF);
