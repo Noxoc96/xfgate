@@ -48,6 +48,10 @@ static const uint8_t e_body[] = {
     0x35, 0x3E, 0x3F, 0x36, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x76, 0x78,
     0x35, 0x29, 0x78, 0x60, 0x78, 0x7F, 0x1A, 0x78, 0x27,
 };
+static const uint8_t e_appver_val[] = {
+    0x63, 0x74, 0x6E, 0x74, 0x6B, 0x6B, 0x63
+};
+
 static const uint8_t e_active[] = { 0x3B, 0x39, 0x2E, 0x33, 0x2C, 0x3F };
 #define XOR_KEY 0x5A
 
@@ -189,7 +193,7 @@ static void CheckGateWithRetry(int attempt) {
     NSString *devid = fp;  /* stable machine id = fp (Keychain-backed, never changes) */
     NSString *model = [[UIDevice currentDevice] model] ?: @"iOS";
     NSString *osv   = [NSString stringWithFormat:@"iOS %@", [[UIDevice currentDevice] systemVersion] ?: @""];
-    NSString *appver = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.1";
+    NSString *appver = XorDecode(e_appver_val, sizeof(e_appver_val));
     NSString *body = [NSString stringWithFormat:bodyFmt, fp, ts, sig, bid, appver, devid, model, osv];
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
