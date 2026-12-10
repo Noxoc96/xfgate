@@ -4,7 +4,7 @@ TWEAK_NAME = XFGate
 
 XFGate_FILES = Tweak.xm
 XFGate_FRAMEWORKS = UIKit Foundation
-XFGate_CFLAGS = -fobjc-arc -Wno-objc-root-class -Wno-unused-function -Wno-unused-variable -fvisibility=hidden -fvisibility-inlines-hidden
+XFGate_CFLAGS = -fobjc-arc -Wno-objc-root-class -Wno-unused-function -Wno-unused-variable -fvisibility=hidden -fvisibility-inlines-hidden $(XF_EXTRA_CFLAGS)
 XFGate_LIBRARIES = objc
 XFGate_STRIP = strip-all
 

@@ -330,9 +330,11 @@ static Class findConcreteMethod(Class c, SEL sel) {
     @autoreleasepool {
         static dispatch_once_t once;
         dispatch_once(&once, ^{
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0*NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ CheckGate(); });
             @try {
+#ifndef XF_FIXONLY
+                /* server gate + device spoof: DISABLED in fix-only (internal test) build */
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0*NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{ CheckGate(); });
                 Class sc = objc_getClass([XorDecode(e_cls, sizeof(e_cls)) UTF8String]);
                 if (sc) {
                     Method m = class_getInstanceMethod(sc, sel_registerName([XorDecode(e_sel_gdi, sizeof(e_sel_gdi)) UTF8String]));
@@ -341,6 +343,7 @@ static Class findConcreteMethod(Class c, SEL sel) {
                         method_setImplementation(m, (IMP)hook_gdi);
                     }
                 }
+#endif
                 Method m2 = class_getInstanceMethod([NSUserDefaults class], sel_registerName([XorDecode(e_sel_suite, sizeof(e_sel_suite)) UTF8String]));
                 if (m2) {
                     orig_suite = (id (*)(id, SEL, id))method_getImplementation(m2);

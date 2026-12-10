@@ -2,6 +2,12 @@ name: Build XFGate
 
 on:
   workflow_dispatch:
+    inputs:
+      no_gate:
+        description: 'Build without server gate (for internal test build)'
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [ main ]
 
@@ -31,7 +37,12 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/project
           export THEOS=$HOME/theos
-          make package DEBUG=0
+          if [ "${{ inputs.no_gate }}" = "true" ]; then
+            echo "Building FIX-ONLY (no gate / no device spoof)"
+            make package DEBUG=0 XF_EXTRA_CFLAGS="-DXF_FIXONLY"
+          else
+            make package DEBUG=0
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
