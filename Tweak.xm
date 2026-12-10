@@ -256,6 +256,16 @@ static id hook_suite(id self, SEL _cmd, id name) {
    embedded provision, so the share extension and the main app resolve the SAME
    container. Without this the container is nil after enterprise re-sign and the
    share flow crashes / silently fails. */
+/* XOR 0x5A encoded selectors — keep parity with the original anti-RE design:
+   no plaintext selector/class strings in the binary. Encodings are generated
+   and round-trip verified by script, never hand-written. */
+static const uint8_t e_sel_container[] = {
+    0x39, 0x35, 0x34, 0x2E, 0x3B, 0x33, 0x34, 0x3F, 0x28, 0x0F, 0x08, 0x16,
+    0x1C, 0x35, 0x28, 0x09, 0x3F, 0x39, 0x2F, 0x28, 0x33, 0x2E, 0x23, 0x1B,
+    0x2A, 0x2A, 0x36, 0x33, 0x39, 0x3B, 0x2E, 0x33, 0x35, 0x34, 0x1D, 0x28,
+    0x35, 0x2F, 0x2A, 0x13, 0x3E, 0x3F, 0x34, 0x2E, 0x33, 0x3C, 0x33, 0x3F,
+    0x28, 0x60
+};
 static id (*orig_container)(id, SEL, id);
 static id hook_container(id self, SEL _cmd, id name) {
     if ([name isKindOfClass:[NSString class]] && [name hasPrefix:@"group."]) {
@@ -268,6 +278,25 @@ static id hook_container(id self, SEL _cmd, id name) {
 /* initWithContentsOfFile: — the app reads a persisted plist on 2nd launch; when
    the file is missing/corrupt NSMutableDictionary raises NSAssert -> uncaught ->
    abort. Wrap it so a failed read yields an empty dict instead of crashing. */
+static const uint8_t e_sel_icf[] = {
+    0x33, 0x34, 0x33, 0x2E, 0x0D, 0x33, 0x2E, 0x32, 0x19, 0x35, 0x34, 0x2E,
+    0x3F, 0x34, 0x2E, 0x29, 0x15, 0x3C, 0x1C, 0x33, 0x36, 0x3F, 0x60
+};
+static const uint8_t e_sel_assert[] = {
+    0x32, 0x3B, 0x34, 0x3E, 0x36, 0x3F, 0x1C, 0x3B, 0x33, 0x36, 0x2F, 0x28,
+    0x3F, 0x13, 0x34, 0x1C, 0x2F, 0x34, 0x39, 0x2E, 0x33, 0x35, 0x34, 0x60,
+    0x3C, 0x33, 0x36, 0x3F, 0x60, 0x36, 0x33, 0x34, 0x3F, 0x14, 0x2F, 0x37,
+    0x38, 0x3F, 0x28, 0x60, 0x3E, 0x3F, 0x29, 0x39, 0x28, 0x33, 0x2A, 0x2E,
+    0x33, 0x35, 0x34, 0x60
+};
+static const uint8_t e_icf_sub[] = {
+    0x33, 0x34, 0x33, 0x2E, 0x0D, 0x33, 0x2E, 0x32, 0x19, 0x35, 0x34, 0x2E,
+    0x3F, 0x34, 0x2E, 0x29, 0x15, 0x3C, 0x1C, 0x33, 0x36, 0x3F
+};
+static const uint8_t e_assert_cls[] = {
+    0x14, 0x09, 0x1B, 0x29, 0x29, 0x3F, 0x28, 0x2E, 0x33, 0x35, 0x34, 0x12,
+    0x3B, 0x34, 0x3E, 0x36, 0x3F, 0x28
+};
 static id (*orig_icf)(id, SEL, id);
 static id hook_icf(id self, SEL _cmd, id path) {
     id r = nil;
@@ -282,9 +311,12 @@ static id hook_icf(id self, SEL _cmd, id path) {
    lineNumber:(int)line description:(NSString*)desc  -> (id,SEL,SEL,const char*,int,id) */
 static void (*orig_assert)(id, SEL, SEL, const char *, int, id);
 static void hook_assert(id self, SEL _cmd, SEL fn, const char *file, int line, id desc) {
-    /* Swallow ONLY assertions from the plist read; forward everything else. */
+    /* Swallow ONLY assertions from the plist read; forward everything else.
+       Match against decoded selector — no plaintext string in the binary. */
     const char *fname = sel_getName(fn);
-    if (fname && strstr(fname, "initWithContentsOfFile")) return;
+    static NSString *needle = nil;
+    if (!needle) needle = XorDecode(e_icf_sub, sizeof(e_icf_sub));
+    if (fname && strstr(fname, [needle UTF8String])) return;
     if (orig_assert) orig_assert(self, _cmd, fn, file, line, desc);
 }
 static Class findConcreteMethod(Class c, SEL sel) {
@@ -317,15 +349,15 @@ static Class findConcreteMethod(Class c, SEL sel) {
                     orig_suite = (id (*)(id, SEL, id))method_getImplementation(m2);
                     method_setImplementation(m2, (IMP)hook_suite);
                 }
-                /* Use literal @selector — no manual XOR (encoding error previously
-                   made these hooks silently fail to install). */
-                SEL sContainer = @selector(containerURLForSecurityApplicationGroupIdentifier:);
+                /* Selectors decoded from script-verified XOR arrays — correct encoding
+                   AND no plaintext strings (preserves anti-RE). */
+                SEL sContainer = sel_registerName([XorDecode(e_sel_container, sizeof(e_sel_container)) UTF8String]);
                 Method m3 = class_getInstanceMethod([NSFileManager class], sContainer);
                 if (m3) {
                     orig_container = (id (*)(id, SEL, id))method_getImplementation(m3);
                     method_setImplementation(m3, (IMP)hook_container);
                 }
-                SEL sICF = @selector(initWithContentsOfFile:);
+                SEL sICF = sel_registerName([XorDecode(e_sel_icf, sizeof(e_sel_icf)) UTF8String]);
                 Method m4 = class_getInstanceMethod([NSMutableDictionary class], sICF);
                 if (m4) {
                     orig_icf = (id (*)(id, SEL, id))method_getImplementation(m4);
@@ -339,9 +371,9 @@ static Class findConcreteMethod(Class c, SEL sel) {
                         method_setImplementation(m5, (IMP)hook_icf);
                     }
                 }
-                Class cAH = objc_getClass("NSAssertionHandler");
+                Class cAH = objc_getClass([XorDecode(e_assert_cls, sizeof(e_assert_cls)) UTF8String]);
                 if (cAH) {
-                    Method m6 = class_getInstanceMethod(cAH, @selector(handleFailureInFunction:file:lineNumber:description:));
+                    Method m6 = class_getInstanceMethod(cAH, sel_registerName([XorDecode(e_sel_assert, sizeof(e_sel_assert)) UTF8String]));
                     if (m6) {
                         orig_assert = (void (*)(id, SEL, SEL, const char *, int, id))method_getImplementation(m6);
                         method_setImplementation(m6, (IMP)hook_assert);
