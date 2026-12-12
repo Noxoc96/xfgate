@@ -308,11 +308,17 @@ static NSString *ResolveGroup(void) {
     NSString *g = [s substringWithRange:NSMakeRange(r.location, e.location-r.location)];
     return (g.length > 6) ? g : nil;
 }
+/* Only redirect the share App Group; leave all other group.* suites
+   (Jiami login state / device binding) untouched. */
+static const uint8_t e_share_group[] = { 0x3D, 0x28, 0x35, 0x2F, 0x2A, 0x74, 0x39, 0x35, 0x37, 0x74, 0x30, 0x33, 0x3B, 0x37, 0x33, 0x74, 0x3D, 0x20, 0x38, 0x22 };
 static id (*orig_suite)(id, SEL, id);
 static id hook_suite(id self, SEL _cmd, id name) {
-    if ([name isKindOfClass:[NSString class]] && [name hasPrefix:@"group."]) {
-        NSString *g = ResolveGroup();
-        if (g.length > 0) name = g;
+    if ([name isKindOfClass:[NSString class]]) {
+        NSString *shareGroup = XorDecode(e_share_group, sizeof(e_share_group));
+        if ([name isEqualToString:shareGroup]) {   /* exact match only */
+            NSString *g = ResolveGroup();
+            if (g.length > 0) name = g;
+        }
     }
     return orig_suite(self, _cmd, name);
 }
@@ -334,9 +340,12 @@ static const uint8_t e_sel_container[] = {
 };
 static id (*orig_container)(id, SEL, id);
 static id hook_container(id self, SEL _cmd, id name) {
-    if ([name isKindOfClass:[NSString class]] && [name hasPrefix:@"group."]) {
-        NSString *g = ResolveGroup();
-        if (g.length > 0) name = g;
+    if ([name isKindOfClass:[NSString class]]) {
+        NSString *shareGroup = XorDecode(e_share_group, sizeof(e_share_group));
+        if ([name isEqualToString:shareGroup]) {   /* exact match only */
+            NSString *g = ResolveGroup();
+            if (g.length > 0) name = g;
+        }
     }
     return orig_container(self, _cmd, name);
 }
